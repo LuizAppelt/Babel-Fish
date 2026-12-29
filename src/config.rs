@@ -5,8 +5,9 @@ use std::time::Duration;
 pub const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 pub const DEFAULT_MODEL: &str = "gemini-4-hydrogen";
 pub const DEFAULT_FALLBACK_MODEL: &str = "gemini-3.8-flash";
+pub const DEFAULT_SECOND_FALLBACK_MODEL: &str = "gemini-3.5-flash-lite";
 pub const DEFAULT_THINKING_LEVEL: &str = "low";
-pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
+pub const DEFAULT_TIMEOUT_SECS: u64 = 15;
 pub const DEFAULT_STYLE: &str = "balanced";
 pub const DEFAULT_LANGUAGE: &str = "auto";
 
