@@ -113,7 +113,7 @@ impl GeminiProvider {
             .json(&body)
             .send()
             .await
-            .map_err(|e| format!("request to model '{model}' failed: {e}"))?;
+            .map_err(|e| format_reqwest_error(model, &e))?;
 
         let status = resp.status();
         let raw_body = resp
@@ -155,50 +155,46 @@ impl PromptProvider for GeminiProvider {
             &self.config.default_language,
         );
 
-        match self
-            .call_model(
-                api_key,
-                &self.config.model,
-                &system_instruction,
-                &user_message,
-            )
-            .await
-        {
-            Ok(output) => Ok(ProviderResult {
-                output,
-                model_used: self.config.model.clone(),
-                used_fallback: false,
-            }),
-            Err(primary_err) => {
-                if let Some(fallback) = self
-                    .config
-                    .fallback_model
-                    .as_deref()
-                    .filter(|f| *f != self.config.model)
-                {
-                    eprintln!(
-                        "[prompt-improver] primary model '{}' failed ({primary_err}); falling back to '{fallback}'",
-                        self.config.model
-                    );
-                    match self
-                        .call_model(api_key, fallback, &system_instruction, &user_message)
-                        .await
-                    {
-                        Ok(output) => Ok(ProviderResult {
-                            output,
-                            model_used: fallback.to_string(),
-                            used_fallback: true,
-                        }),
-                        Err(fallback_err) => Err(format!(
-                            "primary model '{}' failed: {primary_err}; fallback model '{fallback}' also failed: {fallback_err}",
-                            self.config.model
-                        )),
+        let mut candidates = vec![self.config.model.clone()];
+        if let Some(ref fb) = self.config.fallback_model {
+            if !candidates.contains(fb) {
+                candidates.push(fb.clone());
+            }
+        }
+        // Only add the fast tertiary fallback when using default fallback chain (i.e. not explicitly disabled).
+        if self.config.fallback_model.is_some() {
+            let tertiary = crate::config::DEFAULT_SECOND_FALLBACK_MODEL.to_string();
+            if !candidates.contains(&tertiary) {
+                candidates.push(tertiary);
+            }
+        }
+
+        let mut errors = Vec::new();
+        for (idx, model) in candidates.iter().enumerate() {
+            match self
+                .call_model(api_key, model, &system_instruction, &user_message)
+                .await
+            {
+                Ok(output) => {
+                    return Ok(ProviderResult {
+                        output,
+                        model_used: model.clone(),
+                        used_fallback: idx > 0,
+                    });
+                }
+                Err(err) => {
+                    if idx + 1 < candidates.len() {
+                        eprintln!(
+                            "[prompt-improver] model '{model}' failed ({err}); falling back to '{}'",
+                            candidates[idx + 1]
+                        );
                     }
-                } else {
-                    Err(primary_err)
+                    errors.push(format!("'{model}': {err}"));
                 }
             }
         }
+
+        Err(format!("all models failed — {}", errors.join("; ")))
     }
 }
 
@@ -302,6 +298,34 @@ fn strip_markdown_fences(text: &str) -> &str {
         }
     }
     trimmed
+}
+
+fn format_reqwest_error(model: &str, err: &reqwest::Error) -> String {
+    let kind = if err.is_timeout() {
+        "timeout"
+    } else if err.is_connect() {
+        "connection error"
+    } else if err.is_request() {
+        "request error"
+    } else {
+        "network error"
+    };
+
+    let mut details = Vec::new();
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        details.push(cause.to_string());
+        source = cause.source();
+    }
+
+    if details.is_empty() {
+        format!("request to model '{model}' failed ({kind}): {err}")
+    } else {
+        format!(
+            "request to model '{model}' failed ({kind}): {err} | cause: {}",
+            details.join(" -> ")
+        )
+    }
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {
