@@ -1,6 +1,5 @@
 /target
-**/*.rs.bk
-*.pdb
+/ui/node_modules
 .env
-.env.*
-!.env.example
+src/.env
+*.old
