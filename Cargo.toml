@@ -1,8 +1,9 @@
 [package]
-name = "prompt-improver"
+name = "babel-fish"
 version = "0.1.0"
 edition = "2021"
-description = "MCP stdio server in Rust that improves prompts using the native Gemini REST API"
+license = "MIT"
+description = "MCP stdio server and interactive MCP App in Rust that improves, refines, and reviews prompts using the native Gemini REST API"
 
 [dependencies]
 async-trait = "0.1"
