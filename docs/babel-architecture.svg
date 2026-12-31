@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-label="Arquitetura do Babel-Fish">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#131924"/>
+    </linearGradient>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/>
+    </marker>
+    <marker id="arrow-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f5b82e"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#3fb950"/>
+    </marker>
+  </defs>
+
+  <style>
+    .title { font: 700 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #f0f6fc; }
+    .subtitle { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #8b949e; }
+    .card-title { font: 700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #f0f6fc; }
+    .card-sub { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #58a6ff; }
+    .card-sub-gold { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #f5b82e; }
+    .card-sub-green { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #3fb950; }
+    .card-sub-purple { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #bc8cff; }
+    .body { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #c9d1d9; }
+    .muted { font: 400 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #8b949e; }
+    .badge-txt { font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #e6edf3; }
+    .arrow-lbl { font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #8b949e; }
+  </style>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="960" height="440" rx="16" fill="url(#bg)" stroke="#30363d" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="40" class="title">Arquitetura do Babel-Fish</text>
+  <text x="32" y="60" class="subtitle">Binário único em Rust (MCP stdio + HTML embutido) com Hedged Requests e Circuit Breaker na API Gemini</text>
+
+  <!-- Column 1: Cliente MCP -->
+  <g transform="translate(32, 92)">
+    <rect width="230" height="196" rx="12" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+    <rect x="14" y="14" width="94" height="20" rx="6" fill="#1f3a5f"/>
+    <text x="23" y="28" class="badge-txt">CLIENTE MCP</text>
+
+    <text x="14" y="56" class="card-title">Antigravity / IDE</text>
+    <text x="14" y="74" class="card-sub">mcp_config.json</text>
+
+    <text x="14" y="102" class="body">• Chama improve_prompt</text>
+    <text x="14" y="122" class="body">• Abre show_babel (inline)</text>
+    <text x="14" y="142" class="body">• Abre open_babel (painel)</text>
+    <text x="14" y="162" class="body">• Renderiza ui://babel/app.html</text>
+    <text x="14" y="182" class="muted">Injeta GEMINI_API_KEY via env</text>
+  </g>
+
+  <!-- Bottom Left: MCP App UI -->
+  <g transform="translate(32, 312)">
+    <rect width="230" height="98" rx="12" fill="#161b22" stroke="#bc8cff" stroke-width="1.3"/>
+    <text x="14" y="26" class="card-title">Interface Babel (MCP App)</text>
+    <text x="14" y="43" class="card-sub-purple">ui/src/app.ts + babel-mascot.ts</text>
+    <text x="14" y="64" class="body">• Filtros, estágio e preview editável</text>
+    <text x="14" y="82" class="body">• Mascote pixel-art reativo + aprovação</text>
+  </g>
+
+  <!-- Arrow Col 1 <-> Col 2 -->
+  <line x1="264" y1="186" x2="342" y2="186" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow-blue)" marker-start="url(#arrow-blue)"/>
+  <text x="272" y="174" class="arrow-lbl">JSON-RPC</text>
+  <text x="279" y="204" class="arrow-lbl">stdio</text>
+
+  <!-- Vertical arrow Client <-> UI -->
+  <line x1="147" y1="290" x2="147" y2="310" stroke="#bc8cff" stroke-width="1.5" stroke-dasharray="3 3"/>
+
+  <!-- Column 2: Servidor Rust -->
+  <g transform="translate(346, 92)">
+    <rect width="276" height="318" rx="12" fill="#161b22" stroke="#f5b82e" stroke-width="1.5"/>
+    <rect x="14" y="14" width="122" height="20" rx="6" fill="#423012"/>
+    <text x="23" y="28" class="badge-txt">babel-fish.exe</text>
+
+    <text x="14" y="56" class="card-title">Servidor MCP em Rust</text>
+    <text x="14" y="74" class="card-sub-gold">Tokio + Serde + Reqwest</text>
+
+    <!-- Sub-box 1: mcp.rs -->
+    <rect x="14" y="90" width="248" height="64" rx="8" fill="#0d1117" stroke="#30363d"/>
+    <text x="24" y="110" class="card-sub-gold">src/mcp.rs</text>
+    <text x="24" y="128" class="body">tools/list, tools/call, resources/read</text>
+    <text x="24" y="144" class="muted">include_str!("../assets/babel-app.html")</text>
+
+    <!-- Sub-box 2: provider.rs + config.rs -->
+    <rect x="14" y="164" width="248" height="64" rx="8" fill="#0d1117" stroke="#30363d"/>
+    <text x="24" y="184" class="card-sub-gold">src/provider.rs + src/config.rs</text>
+    <text x="24" y="202" class="body">Estágio (first_prompt / follow_up)</text>
+    <text x="24" y="218" class="muted">Estilos, modo rewrite/analyze, env vars</text>
+
+    <!-- Sub-box 3: gemini.rs -->
+    <rect x="14" y="238" width="248" height="66" rx="8" fill="#0d1117" stroke="#30363d"/>
+    <text x="24" y="258" class="card-sub-gold">src/gemini.rs</text>
+    <text x="24" y="276" class="body">Hedged requests + Circuit breaker</text>
+    <text x="24" y="292" class="muted">JSON estruturado + fallback em cadeia</text>
+  </g>
+
+  <!-- Arrow Col 2 -> Col 3 -->
+  <line x1="624" y1="250" x2="698" y2="250" stroke="#3fb950" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <text x="633" y="238" class="arrow-lbl">HTTPS</text>
+  <text x="630" y="268" class="arrow-lbl">v1beta</text>
+
+  <!-- Column 3: Gemini Interactions API -->
+  <g transform="translate(702, 92)">
+    <rect width="226" height="318" rx="12" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+    <rect x="14" y="14" width="128" height="20" rx="6" fill="#123a24"/>
+    <text x="23" y="28" class="badge-txt">GOOGLE GEMINI API</text>
+
+    <text x="14" y="56" class="card-title">Interactions API</text>
+    <text x="14" y="74" class="card-sub-green">POST /v1beta/interactions</text>
+
+    <text x="14" y="104" class="body">Cadeia padrão de modelos:</text>
+
+    <rect x="14" y="116" width="198" height="30" rx="6" fill="#0d1117" stroke="#3fb950"/>
+    <text x="24" y="135" class="card-sub-green">1. gemini-3.5-flash-lite</text>
+
+    <rect x="14" y="154" width="198" height="30" rx="6" fill="#0d1117" stroke="#30363d"/>
+    <text x="24" y="173" class="body">2. gemini-3.1-flash-lite</text>
+
+    <rect x="14" y="192" width="198" height="30" rx="6" fill="#0d1117" stroke="#30363d"/>
+    <text x="24" y="211" class="body">3. gemini-flash-lite-latest</text>
+
+    <rect x="14" y="230" width="198" height="30" rx="6" fill="#0d1117" stroke="#30363d"/>
+    <text x="24" y="249" class="body">4. gemini-3.8-flash</text>
+
+    <rect x="14" y="268" width="198" height="30" rx="6" fill="#0d1117" stroke="#30363d"/>
+    <text x="24" y="287" class="body">5. gemini-3.6-flash</text>
+  </g>
+</svg>
