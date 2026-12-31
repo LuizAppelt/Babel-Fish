@@ -14,6 +14,8 @@ pub struct ImproveRequest {
     pub mode: Option<String>,
     #[serde(default)]
     pub detail_level: Option<String>,
+    #[serde(default)]
+    pub is_first_prompt: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -51,7 +53,10 @@ pub fn build_system_instruction(custom_override: Option<&str>) -> String {
 Rules:
 - Preserve the user's true intent; do not invent fake requirements, files, APIs, or facts.
 - Make the improved prompt directly copy-pasteable and self-contained.
-- Organize the improved prompt clearly (role/goal, context, constraints, expected output format) only to the extent that adds clarity—avoid unnecessary fluff.
+- Organize the improved prompt clearly only to the extent that adds clarity—avoid unnecessary fluff.
+- Follow the `Conversation stage` field strictly:
+  - If `Conversation stage` is `first_prompt`: make the prompt self-contained; you may define a brief role/expertise opening when it genuinely helps, plus goal, context, constraints, and expected output format.
+  - If `Conversation stage` is `follow_up`: NEVER start with persona/role boilerplate such as "Aja como um especialista...", "Quero que você aja como...", or "Act as an expert...", and do NOT re-introduce the whole project from scratch. Go straight to the incremental objective, constraints, and expected output.
 - Respect the requested language. If language is "auto", write the improved prompt, key_changes, open_questions, and diagnosis in the same language as the original prompt.
 - Respect the requested detail_level ("concise", "balanced", "detailed") and style preset.
 - If mode is "analyze", provide a concise diagnosis of the original prompt's weaknesses in `diagnosis` before presenting the improved prompt. If mode is "rewrite", keep `diagnosis` empty or null.
@@ -104,8 +109,14 @@ pub fn build_user_message(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("balanced");
+    let stage = if req.is_first_prompt.unwrap_or(false) {
+        "first_prompt"
+    } else {
+        "follow_up"
+    };
 
     let mut message = String::new();
+    message.push_str(&format!("Conversation stage: {stage}\n"));
     message.push_str(&format!("Mode: {mode}\n"));
     message.push_str(&format!("Detail level: {detail_level}\n"));
     message.push_str(&format!("Language: {language}\n"));
@@ -186,8 +197,10 @@ mod tests {
             language: None,
             mode: None,
             detail_level: None,
+            is_first_prompt: Some(false),
         };
         let msg = build_user_message(&req, "balanced", "auto");
+        assert!(msg.contains("Conversation stage: follow_up"));
         assert!(msg.contains("Mode: rewrite"));
         assert!(msg.contains("Detail level: balanced"));
         assert!(msg.contains("Language: auto"));
