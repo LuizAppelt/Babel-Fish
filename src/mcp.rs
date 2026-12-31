@@ -151,7 +151,7 @@ async fn handle_request(
         "ping" => Some(JsonRpcResponse::ok(id, json!({}))),
         "tools/list" => Some(JsonRpcResponse::ok(
             id,
-            json!({ "tools": [improve_prompt_tool_def(), open_babel_tool_def()] }),
+            json!({ "tools": [improve_prompt_tool_def(), show_babel_tool_def(), open_babel_tool_def()] }),
         )),
         "tools/call" => Some(handle_tool_call(id, req.params, provider).await),
         "resources/list" => Some(JsonRpcResponse::ok(
@@ -231,17 +231,23 @@ async fn handle_tool_call(
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
 
     match name {
-        "open_babel" => JsonRpcResponse::ok(
-            id,
-            json!({
-                "content": [{
-                    "type": "text",
-                    "text": "Opened Babel prompt improver UI."
-                }],
-                "structuredContent": {},
-                "isError": false
-            }),
-        ),
+        "open_babel" | "show_babel" => {
+            let structured = json!({
+                "original_prompt": args.get("prompt").and_then(Value::as_str),
+                "is_first_prompt": args.get("is_first_prompt").and_then(Value::as_bool)
+            });
+            JsonRpcResponse::ok(
+                id,
+                json!({
+                    "content": [{
+                        "type": "text",
+                        "text": "Opened Babel prompt improver UI."
+                    }],
+                    "structuredContent": structured,
+                    "isError": false
+                }),
+            )
+        }
         "improve_prompt" => handle_improve_prompt(id, args, provider).await,
         other => JsonRpcResponse::err(id, -32602, format!("Unknown tool: {other}")),
     }
@@ -282,6 +288,7 @@ async fn handle_improve_prompt(
                 "mode": improve_req.mode,
                 "detail_level": improve_req.detail_level,
                 "language": improve_req.language,
+                "is_first_prompt": improve_req.is_first_prompt.unwrap_or(false),
                 "improved_prompt": result.output.improved_prompt,
                 "key_changes": result.output.key_changes,
                 "open_questions": result.output.open_questions,
@@ -352,9 +359,39 @@ fn improve_prompt_tool_def() -> Value {
                     "type": "string",
                     "enum": ["concise", "balanced", "detailed"],
                     "description": "Controls how detailed the resulting prompt should be."
+                },
+                "is_first_prompt": {
+                    "type": "boolean",
+                    "description": "Set true only for the first prompt of a brand-new conversation (allows self-contained role/setup). Set false (default) for follow-up prompts to avoid 'act as an expert...' boilerplate."
                 }
             },
             "required": ["prompt"]
+        }
+    })
+}
+
+fn show_babel_tool_def() -> Value {
+    json!({
+        "name": "show_babel",
+        "title": "Babel (Inline)",
+        "description": "Renders the interactive Babel UI inline in the chat so the user can draft, filter, preview, and approve an improved prompt.",
+        "_meta": {
+            "ui": {
+                "resourceUri": BABEL_APP_URI
+            }
+        },
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "Optional draft prompt to prefill in the Babel UI."
+                },
+                "is_first_prompt": {
+                    "type": "boolean",
+                    "description": "Optional flag to preselect 'Nova conversa' (true) or 'Continuação' (false)."
+                }
+            }
         }
     })
 }
@@ -381,6 +418,10 @@ fn open_babel_tool_def() -> Value {
                 "prompt": {
                     "type": "string",
                     "description": "Optional draft prompt to prefill in the Babel UI."
+                },
+                "is_first_prompt": {
+                    "type": "boolean",
+                    "description": "Optional flag to preselect 'Nova conversa' (true) or 'Continuação' (false)."
                 }
             }
         }
@@ -439,7 +480,7 @@ mod tests {
 
         assert_eq!(lines.len(), 6);
         assert_eq!(lines[0]["result"]["capabilities"]["resources"], json!({}));
-        assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 3);
         assert_eq!(lines[2]["result"]["resources"][0]["uri"], BABEL_APP_URI);
         assert_eq!(lines[3]["result"]["contents"][0]["mimeType"], MCP_APP_MIME);
         assert!(lines[3]["result"]["contents"][0]["text"]
