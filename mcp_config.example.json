@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "babel-fish": {
+      "command": "C:/Users/SEU_USUARIO/.gemini/antigravity/bin/babel-fish.exe",
+      "env": {
+        "GEMINI_API_KEY": "SUA_CHAVE_GEMINI_AQUI",
+        "PROMPT_IMPROVER_DEFAULT_LANGUAGE": "auto",
+        "PROMPT_IMPROVER_DEFAULT_STYLE": "balanced"
+      }
+    }
+  }
+}
