@@ -3,6 +3,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
+import { BabelMascot, type MascotState } from './babel-mascot';
 
 interface ImproveStructuredResult {
   original_prompt?: string;
@@ -17,6 +18,7 @@ interface ImproveStructuredResult {
   detail_level?: string;
   language?: string;
   context?: string;
+  is_first_prompt?: boolean | null;
 }
 
 interface FilterOption {
@@ -68,6 +70,19 @@ const STYLE_OPTIONS: FilterOption[] = [
   },
 ];
 
+const STAGE_OPTIONS: FilterOption[] = [
+  {
+    value: 'follow_up',
+    label: 'Continuação',
+    description: 'Vai direto ao pedido, sem "aja como..." nem repetir contexto já combinado.',
+  },
+  {
+    value: 'first_prompt',
+    label: 'Nova conversa',
+    description: 'Prompt completo e autossuficiente, podendo definir papel/especialidade.',
+  },
+];
+
 const MODE_OPTIONS: FilterOption[] = [
   {
     value: 'rewrite',
@@ -83,18 +98,18 @@ const MODE_OPTIONS: FilterOption[] = [
 
 const DETAIL_OPTIONS: FilterOption[] = [
   {
-    value: 'balanced',
-    label: 'Equilibrado',
-    description: 'Detalhamento intermediário: completo sem ficar longo demais.',
-  },
-  {
     value: 'concise',
-    label: 'Conciso',
+    label: 'Baixo',
     description: 'Direto ao ponto, com instruções enxutas.',
   },
   {
+    value: 'balanced',
+    label: 'Médio',
+    description: 'Detalhamento intermediário: completo sem ficar longo demais.',
+  },
+  {
     value: 'detailed',
-    label: 'Detalhado',
+    label: 'Alto',
     description: 'Mais contexto, etapas explícitas e critérios de saída bem definidos.',
   },
 ];
@@ -102,12 +117,12 @@ const DETAIL_OPTIONS: FilterOption[] = [
 const LANGUAGE_OPTIONS: FilterOption[] = [
   {
     value: 'auto',
-    label: 'Automático',
+    label: 'Auto',
     description: 'Mantém o mesmo idioma do seu rascunho original.',
   },
   {
     value: 'pt-BR',
-    label: 'Português (BR)',
+    label: 'PT-BR',
     description: 'Força a resposta e o prompt melhorado em Português do Brasil.',
   },
   {
@@ -119,6 +134,11 @@ const LANGUAGE_OPTIONS: FilterOption[] = [
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
+const mascotMount = $<HTMLDivElement>('mascot-mount');
+const mascot = new BabelMascot(mascotMount);
+(window as unknown as { __setBabelState?: (s: MascotState) => void }).__setBabelState = (s) =>
+  mascot.forceState(s);
+
 const promptInput = $<HTMLTextAreaElement>('prompt-input');
 const filterToggle = $<HTMLDivElement>('filter-toggle');
 const filterToggleLabel = $<HTMLSpanElement>('filter-toggle-label');
@@ -126,6 +146,7 @@ const filterSummary = $<HTMLSpanElement>('filter-summary');
 const filtersPanel = $<HTMLDivElement>('filters-panel');
 const contextInput = $<HTMLTextAreaElement>('context-input');
 const improveBtn = $<HTMLButtonElement>('improve-btn');
+const improveBtnLabel = $<HTMLSpanElement>('improve-btn-label');
 const statusEl = $<HTMLDivElement>('status-bar');
 const errorBox = $<HTMLDivElement>('error-box');
 const resultSection = $<HTMLDivElement>('result-section');
@@ -167,8 +188,9 @@ function createChipGroup(
     return options.find((o) => o.value === val) || options[0];
   }
 
-  function showDesc(val: string) {
+  function showDesc(val: string, isPreview = false) {
     descEl.textContent = getOption(val).description;
+    descEl.classList.toggle('is-preview', isPreview && val !== selected);
   }
 
   function syncActive() {
@@ -177,21 +199,21 @@ function createChipGroup(
       btn.classList.toggle('active', isActive);
       btn.setAttribute('aria-pressed', String(isActive));
     }
-    showDesc(selected);
+    showDesc(selected, false);
   }
 
   container.innerHTML = '';
   for (const opt of options) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'chip';
+    btn.className = container.classList.contains('segmented-group') ? 'seg-btn' : 'chip';
     btn.textContent = opt.label;
     btn.dataset.value = opt.value;
 
-    btn.addEventListener('mouseenter', () => showDesc(opt.value));
-    btn.addEventListener('focus', () => showDesc(opt.value));
-    btn.addEventListener('mouseleave', () => showDesc(selected));
-    btn.addEventListener('blur', () => showDesc(selected));
+    btn.addEventListener('mouseenter', () => showDesc(opt.value, true));
+    btn.addEventListener('focus', () => showDesc(opt.value, true));
+    btn.addEventListener('mouseleave', () => showDesc(selected, false));
+    btn.addEventListener('blur', () => showDesc(selected, false));
     btn.addEventListener('click', () => {
       selected = opt.value;
       syncActive();
@@ -217,33 +239,62 @@ function createChipGroup(
 }
 
 let styleGroup!: ChipGroupController;
+let stageGroup!: ChipGroupController;
 let modeGroup!: ChipGroupController;
 let detailGroup!: ChipGroupController;
 let languageGroup!: ChipGroupController;
 
 function updateFilterSummary() {
   if (!styleGroup) return;
-  const parts = [
-    styleGroup.getLabel(),
-    modeGroup.getLabel(),
-    detailGroup.getLabel(),
-    languageGroup.getLabel(),
+  const styleLabel = styleGroup.getValue() === 'system-prompt'
+    ? 'Sistema'
+    : styleGroup.getLabel();
+  const tags: Array<{ text: string; tone: string }> = [
+    { text: styleLabel, tone: 'blue' },
+    { text: modeGroup.getLabel(), tone: 'green' },
+    { text: detailGroup.getLabel(), tone: 'amber' },
   ];
-  if (contextInput.value.trim()) parts.push('+contexto');
-  filterSummary.textContent = parts.join(' · ');
+  if (languageGroup.getValue() !== 'auto') {
+    tags.push({ text: languageGroup.getLabel(), tone: 'coral' });
+  } else if (stageGroup.getValue() === 'first_prompt') {
+    tags.push({ text: 'Nova', tone: 'coral' });
+  }
+  if (contextInput.value.trim()) {
+    tags.push({ text: '+ctx', tone: 'coral' });
+  }
+
+  filterSummary.innerHTML = '';
+  for (const tag of tags) {
+    const span = document.createElement('span');
+    span.className = `summary-tag tag-${tag.tone}`;
+    span.textContent = tag.text;
+    filterSummary.appendChild(span);
+  }
 }
 
-styleGroup = createChipGroup('style-chips', 'style-desc', STYLE_OPTIONS, 'balanced', updateFilterSummary);
-modeGroup = createChipGroup('mode-chips', 'mode-desc', MODE_OPTIONS, 'rewrite', updateFilterSummary);
-detailGroup = createChipGroup('detail-chips', 'detail-desc', DETAIL_OPTIONS, 'balanced', updateFilterSummary);
-languageGroup = createChipGroup('language-chips', 'language-desc', LANGUAGE_OPTIONS, 'auto', updateFilterSummary);
+function onFilterSelected() {
+  updateFilterSummary();
+  mascot.notifyFiltering(true);
+}
+
+styleGroup = createChipGroup('style-chips', 'style-desc', STYLE_OPTIONS, 'balanced', onFilterSelected);
+stageGroup = createChipGroup('stage-chips', 'stage-desc', STAGE_OPTIONS, 'follow_up', onFilterSelected);
+modeGroup = createChipGroup('mode-chips', 'mode-desc', MODE_OPTIONS, 'rewrite', onFilterSelected);
+detailGroup = createChipGroup('detail-chips', 'detail-desc', DETAIL_OPTIONS, 'balanced', onFilterSelected);
+languageGroup = createChipGroup('language-chips', 'language-desc', LANGUAGE_OPTIONS, 'auto', onFilterSelected);
 updateFilterSummary();
 
 function toggleFilters(forceOpen?: boolean) {
   const isOpen = forceOpen ?? !filtersPanel.classList.contains('open');
   filtersPanel.classList.toggle('open', isOpen);
+  filterToggle.classList.toggle('is-open', isOpen);
   filterToggle.setAttribute('aria-expanded', String(isOpen));
-  filterToggleLabel.textContent = isOpen ? '▾ Recolher filtros' : '▸ Expandir filtros';
+  filterToggleLabel.textContent = isOpen ? 'Fechar filtros' : 'Ajustar filtros';
+  if (isOpen) {
+    mascot.notifyFiltering(false);
+  } else {
+    mascot.clearFiltering();
+  }
 }
 
 filterToggle.addEventListener('click', () => toggleFilters());
@@ -253,7 +304,11 @@ filterToggle.addEventListener('keydown', (e) => {
     toggleFilters();
   }
 });
-contextInput.addEventListener('input', updateFilterSummary);
+promptInput.addEventListener('input', () => mascot.notifyTyping());
+contextInput.addEventListener('input', () => {
+  updateFilterSummary();
+  mascot.notifyTyping();
+});
 
 const app = new App({ name: 'Babel', version: '0.1.0' }, {});
 
@@ -262,9 +317,10 @@ let canUpdateContext = false;
 
 function setLoading(loading: boolean, message = '') {
   improveBtn.disabled = loading;
-  improveBtn.textContent = loading ? 'Melhorando...' : 'Melhorar prompt';
+  improveBtnLabel.textContent = loading ? 'Melhorando...' : 'Melhorar prompt';
   statusEl.textContent = message;
   statusEl.style.display = message ? 'block' : 'none';
+  mascot.setLoading(loading);
 }
 
 function showError(msg: string | null) {
@@ -275,6 +331,7 @@ function showError(msg: string | null) {
   }
   errorBox.textContent = msg;
   errorBox.style.display = 'block';
+  mascot.notifyError();
 }
 
 function populateInputs(args: Record<string, unknown> | undefined) {
@@ -297,6 +354,9 @@ function populateInputs(args: Record<string, unknown> | undefined) {
   if (typeof args.language === 'string' && args.language.trim()) {
     languageGroup.setValue(args.language);
   }
+  if (typeof args.is_first_prompt === 'boolean') {
+    stageGroup.setValue(args.is_first_prompt ? 'first_prompt' : 'follow_up');
+  }
   updateFilterSummary();
 }
 
@@ -316,10 +376,13 @@ function renderList(container: HTMLElement, list: HTMLUListElement, items?: stri
 }
 
 function renderResult(data: ImproveStructuredResult | undefined) {
-  if (!data || !data.improved_prompt) return;
+  if (!data) return;
 
   if (data.original_prompt && !promptInput.value.trim()) {
     promptInput.value = data.original_prompt;
+  }
+  if (typeof data.is_first_prompt === 'boolean') {
+    stageGroup.setValue(data.is_first_prompt ? 'first_prompt' : 'follow_up');
   }
   if (data.context && !contextInput.value.trim()) {
     contextInput.value = data.context;
@@ -329,6 +392,8 @@ function renderResult(data: ImproveStructuredResult | undefined) {
   if (data.detail_level) detailGroup.setValue(data.detail_level);
   if (data.language) languageGroup.setValue(data.language);
   updateFilterSummary();
+
+  if (!data.improved_prompt) return;
 
   improvedOutput.value = data.improved_prompt;
 
@@ -351,6 +416,7 @@ function renderResult(data: ImproveStructuredResult | undefined) {
 
   resultSection.style.display = 'flex';
   showError(null);
+  mascot.notifySuccess();
 }
 
 function syncActionButtons() {
@@ -376,7 +442,7 @@ app.ontoolresult = (result) => {
     return;
   }
   const sc = result.structuredContent as ImproveStructuredResult | undefined;
-  if (sc && sc.improved_prompt) {
+  if (sc) {
     renderResult(sc);
   }
 };
@@ -408,6 +474,7 @@ async function runImprove() {
       mode: modeGroup.getValue(),
       detail_level: detailGroup.getValue(),
       language: languageGroup.getValue(),
+      is_first_prompt: stageGroup.getValue() === 'first_prompt',
     };
     const ctx = contextInput.value.trim();
     if (ctx) args.context = ctx;
@@ -441,6 +508,10 @@ async function runImprove() {
 improveBtn.addEventListener('click', () => {
   void runImprove();
 });
+improveBtn.addEventListener('mouseenter', () => mascot.setReady(true));
+improveBtn.addEventListener('focus', () => mascot.setReady(true));
+improveBtn.addEventListener('mouseleave', () => mascot.setReady(false));
+improveBtn.addEventListener('blur', () => mascot.setReady(false));
 
 promptInput.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -459,6 +530,7 @@ copyBtn.addEventListener('click', async () => {
     document.execCommand('copy');
   }
   copyBtnLabel.textContent = 'Copiado!';
+  mascot.notifyCelebrate();
   setTimeout(() => {
     copyBtnLabel.textContent = 'Copiar';
   }, 1500);
@@ -475,6 +547,7 @@ sendBtn.addEventListener('click', async () => {
     });
     const prev = sendBtn.textContent;
     sendBtn.textContent = 'Enviado!';
+    mascot.notifyCelebrate();
     setTimeout(() => {
       sendBtn.textContent = prev || 'Aprovar e enviar';
       sendBtn.disabled = false;
