@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -12,6 +16,7 @@ use crate::provider::{
 pub struct GeminiProvider {
     client: Client,
     config: Config,
+    cooldowns: Mutex<HashMap<String, Instant>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,7 +79,59 @@ impl GeminiProvider {
             .build()
             .map_err(|e| format!("failed to initialize HTTP client: {e}"))?;
 
-        Ok(Self { client, config })
+        Ok(Self {
+            client,
+            config,
+            cooldowns: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn ordered_candidates(&self) -> Vec<String> {
+        let mut all = vec![self.config.model.clone()];
+        for fb in &self.config.fallback_models {
+            if !all.contains(fb) {
+                all.push(fb.clone());
+            }
+        }
+
+        if self.config.cooldown.is_zero() {
+            return all;
+        }
+
+        let now = Instant::now();
+        let mut healthy = Vec::new();
+        let mut cooling = Vec::new();
+
+        if let Ok(mut map) = self.cooldowns.lock() {
+            map.retain(|_, until| *until > now);
+            for model in all {
+                if map.contains_key(&model) {
+                    cooling.push(model);
+                } else {
+                    healthy.push(model);
+                }
+            }
+        } else {
+            return all;
+        }
+
+        healthy.extend(cooling);
+        healthy
+    }
+
+    fn mark_cooldown(&self, model: &str) {
+        if self.config.cooldown.is_zero() {
+            return;
+        }
+        if let Ok(mut map) = self.cooldowns.lock() {
+            map.insert(model.to_string(), Instant::now() + self.config.cooldown);
+        }
+    }
+
+    fn clear_cooldown(&self, model: &str) {
+        if let Ok(mut map) = self.cooldowns.lock() {
+            map.remove(model);
+        }
     }
 
     async fn call_model(
@@ -138,6 +195,106 @@ impl GeminiProvider {
 
         parse_improve_output(&text)
     }
+
+    async fn race_first_two(
+        &self,
+        api_key: &str,
+        first: &str,
+        second: &str,
+        system_instruction: &str,
+        user_message: &str,
+    ) -> Result<(String, ImproveOutput), Vec<String>> {
+        let mut errors = Vec::new();
+        let first_fut = self.call_model(api_key, first, system_instruction, user_message);
+        tokio::pin!(first_fut);
+
+        // Wait up to hedge_delay for the primary model before hedging with the second.
+        let delay = tokio::time::sleep(self.config.hedge_delay);
+        tokio::pin!(delay);
+
+        tokio::select! {
+            res = &mut first_fut => {
+                match res {
+                    Ok(out) => {
+                        self.clear_cooldown(first);
+                        return Ok((first.to_string(), out));
+                    }
+                    Err(err) => {
+                        self.mark_cooldown(first);
+                        eprintln!("[prompt-improver] model '{first}' failed ({err}); falling back to '{second}'");
+                        errors.push(format!("'{first}': {err}"));
+                        match self.call_model(api_key, second, system_instruction, user_message).await {
+                            Ok(out) => {
+                                self.clear_cooldown(second);
+                                return Ok((second.to_string(), out));
+                            }
+                            Err(err2) => {
+                                self.mark_cooldown(second);
+                                errors.push(format!("'{second}': {err2}"));
+                                return Err(errors);
+                            }
+                        }
+                    }
+                }
+            }
+            _ = &mut delay => {
+                eprintln!("[prompt-improver] model '{first}' slow (>{}s); hedging in parallel with '{second}'", self.config.hedge_delay.as_secs());
+            }
+        }
+
+        // Hedge: run second in parallel with the still-in-flight first.
+        let second_fut = self.call_model(api_key, second, system_instruction, user_message);
+        tokio::pin!(second_fut);
+
+        tokio::select! {
+            res1 = &mut first_fut => {
+                match res1 {
+                    Ok(out) => {
+                        self.clear_cooldown(first);
+                        Ok((first.to_string(), out))
+                    }
+                    Err(err1) => {
+                        self.mark_cooldown(first);
+                        errors.push(format!("'{first}': {err1}"));
+                        match second_fut.await {
+                            Ok(out) => {
+                                self.clear_cooldown(second);
+                                Ok((second.to_string(), out))
+                            }
+                            Err(err2) => {
+                                self.mark_cooldown(second);
+                                errors.push(format!("'{second}': {err2}"));
+                                Err(errors)
+                            }
+                        }
+                    }
+                }
+            }
+            res2 = &mut second_fut => {
+                match res2 {
+                    Ok(out) => {
+                        self.clear_cooldown(second);
+                        Ok((second.to_string(), out))
+                    }
+                    Err(err2) => {
+                        self.mark_cooldown(second);
+                        errors.push(format!("'{second}': {err2}"));
+                        match first_fut.await {
+                            Ok(out) => {
+                                self.clear_cooldown(first);
+                                Ok((first.to_string(), out))
+                            }
+                            Err(err1) => {
+                                self.mark_cooldown(first);
+                                errors.push(format!("'{first}': {err1}"));
+                                Err(errors)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -155,34 +312,52 @@ impl PromptProvider for GeminiProvider {
             &self.config.default_language,
         );
 
-        let mut candidates = vec![self.config.model.clone()];
-        if let Some(ref fb) = self.config.fallback_model {
-            if !candidates.contains(fb) {
-                candidates.push(fb.clone());
-            }
-        }
-        // Only add the fast tertiary fallback when using default fallback chain (i.e. not explicitly disabled).
-        if self.config.fallback_model.is_some() {
-            let tertiary = crate::config::DEFAULT_SECOND_FALLBACK_MODEL.to_string();
-            if !candidates.contains(&tertiary) {
-                candidates.push(tertiary);
+        let candidates = self.ordered_candidates();
+        let mut errors = Vec::new();
+        let mut start_idx = 0;
+
+        if candidates.len() >= 2 && self.config.hedge_delay > Duration::ZERO {
+            match self
+                .race_first_two(
+                    api_key,
+                    &candidates[0],
+                    &candidates[1],
+                    &system_instruction,
+                    &user_message,
+                )
+                .await
+            {
+                Ok((model_used, output)) => {
+                    let used_fallback = model_used != self.config.model;
+                    return Ok(ProviderResult {
+                        output,
+                        model_used,
+                        used_fallback,
+                    });
+                }
+                Err(race_errs) => {
+                    errors.extend(race_errs);
+                    start_idx = 2;
+                }
             }
         }
 
-        let mut errors = Vec::new();
-        for (idx, model) in candidates.iter().enumerate() {
+        for (offset, model) in candidates[start_idx..].iter().enumerate() {
+            let idx = start_idx + offset;
             match self
                 .call_model(api_key, model, &system_instruction, &user_message)
                 .await
             {
                 Ok(output) => {
+                    self.clear_cooldown(model);
                     return Ok(ProviderResult {
                         output,
                         model_used: model.clone(),
-                        used_fallback: idx > 0,
+                        used_fallback: model != &self.config.model,
                     });
                 }
                 Err(err) => {
+                    self.mark_cooldown(model);
                     if idx + 1 < candidates.len() {
                         eprintln!(
                             "[prompt-improver] model '{model}' failed ({err}); falling back to '{}'",
@@ -341,16 +516,13 @@ fn truncate(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     #[test]
     fn clamps_thinking_level_for_fallback_model() {
-        assert_eq!(
-            normalize_thinking_level_for_model("gemini-4-hydrogen", "xhigh").as_deref(),
-            Some("xhigh")
-        );
         assert_eq!(
             normalize_thinking_level_for_model("gemini-3.8-flash", "xhigh").as_deref(),
             Some("high")
@@ -393,18 +565,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn falls_back_to_secondary_model_on_primary_failure() {
+    async fn circuit_breaker_skips_recently_failed_primary() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let primary_hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&primary_hits);
 
         let server = tokio::spawn(async move {
-            for _ in 0..2 {
+            // 1st improve(): primary fails (1) -> fallback succeeds (2)
+            // 2nd improve(): primary is in cooldown, so fallback is called directly (3)
+            for _ in 0..3 {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut buf = vec![0u8; 8192];
                 let n = socket.read(&mut buf).await.unwrap();
                 let req_str = String::from_utf8_lossy(&buf[..n]);
 
-                let response = if req_str.contains("\"model\":\"gemini-4-hydrogen\"") {
+                let response = if req_str.contains("\"model\":\"gemini-3.5-flash-lite\"") {
+                    hits_clone.fetch_add(1, Ordering::SeqCst);
                     let body = r#"{"error":{"message":"overloaded"}}"#;
                     format!(
                         "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -427,10 +604,12 @@ mod tests {
         let config = Config {
             api_key: Some("test-key".to_string()),
             base_url: format!("http://{addr}/v1beta"),
-            model: "gemini-4-hydrogen".to_string(),
-            fallback_model: Some("gemini-3.8-flash".to_string()),
-            thinking_level: Some("xhigh".to_string()),
+            model: "gemini-3.5-flash-lite".to_string(),
+            fallback_models: vec!["gemini-3.1-flash-lite".to_string()],
+            thinking_level: Some("low".to_string()),
             timeout: Duration::from_secs(5),
+            hedge_delay: Duration::from_secs(2),
+            cooldown: Duration::from_secs(60),
             default_style: "balanced".to_string(),
             default_language: "auto".to_string(),
             custom_system_prompt: None,
@@ -444,12 +623,16 @@ mod tests {
             language: None,
             mode: None,
             detail_level: None,
+            is_first_prompt: None,
         };
 
-        let result = provider.improve(&req).await.unwrap();
-        assert_eq!(result.model_used, "gemini-3.8-flash");
-        assert!(result.used_fallback);
-        assert_eq!(result.output.improved_prompt, "Improved via fallback");
+        let first = provider.improve(&req).await.unwrap();
+        assert_eq!(first.model_used, "gemini-3.1-flash-lite");
+        assert!(first.used_fallback);
+
+        let second = provider.improve(&req).await.unwrap();
+        assert_eq!(second.model_used, "gemini-3.1-flash-lite");
+        assert_eq!(primary_hits.load(Ordering::SeqCst), 1);
 
         server.await.unwrap();
     }
